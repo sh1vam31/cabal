@@ -1,0 +1,38 @@
+name: Windows Unicode directory repro
+
+on:
+  push:
+    branches: [ci/12752-windows-unicode-test-dirs]
+
+jobs:
+  unicode-paths:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ghc: ["9.8.4", "9.14.1"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: ${{ matrix.ghc }}
+          cabal-version: 3.18.1.0
+          ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
+      - name: Exercise ghc-pkg directly with a Unicode path
+        shell: pwsh
+        run: |
+          $suffix = [string][char]0x6587 + [string][char]0x6863
+          $root = Join-Path $env:RUNNER_TEMP "cabal-testsuite-$suffix"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          ghc-pkg init (Join-Path $root "packagedb")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath (Join-Path $root "packagedb\package.cache"))) {
+            throw "ghc-pkg did not create its cache in the Unicode directory."
+          }
+      - name: Run the Ambiguity integration test
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cabal update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cabal run cabal-testsuite:cabal-tests -- --keep-tmp-files cabal-testsuite/PackageTests/Ambiguity/setup-reexport.test.hs
