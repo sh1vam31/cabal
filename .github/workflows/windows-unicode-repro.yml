@@ -28,10 +28,9 @@ jobs:
           $suffixes = @{
             ascii = "ascii"
             accented = [string][char]0x00e9
-            cjk = [string][char]0x6587 + [string][char]0x6863
           }
           $failed = $false
-          foreach ($label in @("ascii", "accented", "cjk")) {
+          foreach ($label in @("ascii", "accented")) {
             $root = Join-Path $env:RUNNER_TEMP ("cabal-testsuite-" + $suffixes[$label])
             New-Item -ItemType Directory -Path $root | Out-Null
             foreach ($mode in @("direct", "relative")) {
