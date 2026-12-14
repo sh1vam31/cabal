@@ -65,11 +65,11 @@ jobs:
           ghc-version: ${{ matrix.ghc }}
           cabal-version: 3.18.1.0
           ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
-      - name: Run the Ambiguity integration test
+      - name: Run the Ambiguity package registration tests
         shell: pwsh
         env:
           TMP: ${{ runner.temp }}
         run: |
           cabal update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cabal run cabal-testsuite:cabal-tests -- -v --keep-tmp-files cabal-testsuite/PackageTests/Ambiguity/setup-reexport.test.hs
+          cabal run cabal-testsuite:cabal-tests -- -v --keep-tmp-files -p /Ambiguity/
