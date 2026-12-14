@@ -5,7 +5,7 @@ on:
     branches: [ci/12752-windows-unicode-test-dirs]
 
 jobs:
-  unicode-paths:
+  ghc-pkg-paths:
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -21,16 +21,52 @@ jobs:
       - name: Exercise ghc-pkg directly with a Unicode path
         shell: pwsh
         run: |
-          $suffix = [string][char]0x6587 + [string][char]0x6863
-          $root = Join-Path $env:RUNNER_TEMP "cabal-testsuite-$suffix"
-          New-Item -ItemType Directory -Path $root | Out-Null
-          ghc-pkg init (Join-Path $root "packagedb")
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path -LiteralPath (Join-Path $root "packagedb\package.cache"))) {
-            throw "ghc-pkg did not create its cache in the Unicode directory."
+          $ghcPkg = (Get-Command ghc-pkg.exe).Source
+          Write-Host "ghc-pkg executable is $ghcPkg"
+          & $ghcPkg --version
+          $PSNativeCommandUseErrorActionPreference = $false
+          $suffixes = @{
+            ascii = "ascii"
+            accented = [string][char]0x00e9
+            cjk = [string][char]0x6587 + [string][char]0x6863
           }
+          $failed = $false
+          foreach ($label in @("ascii", "accented", "cjk")) {
+            $root = Join-Path $env:RUNNER_TEMP ("cabal-testsuite-" + $suffixes[$label])
+            New-Item -ItemType Directory -Path $root | Out-Null
+            foreach ($mode in @("direct", "relative")) {
+              $db = "packagedb-$mode"
+              $expected = Join-Path $root $db
+              Write-Host "Testing $label with $mode path $expected"
+              Push-Location -LiteralPath $root
+              try {
+                $argument = if ($mode -eq "direct") { $expected } else { $db }
+                & $ghcPkg init $argument
+                $result = $LASTEXITCODE
+              } finally {
+                Pop-Location
+              }
+              $exists = Test-Path -LiteralPath $expected -PathType Container
+              Write-Host "Result: exit=$result, directory exists=$exists"
+              if ($result -ne 0 -or !$exists) { $failed = $true }
+            }
+          }
+          if ($failed) { exit 1 }
+
+  ambiguity:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ghc: ["9.8.4", "9.14.1"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: ${{ matrix.ghc }}
+          cabal-version: 3.18.1.0
+          ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
       - name: Run the Ambiguity integration test
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           cabal update
