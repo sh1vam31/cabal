@@ -70,8 +70,6 @@ jobs:
         env:
           TMP: ${{ runner.temp }}
         run: |
-          chcp.com 65001
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cabal update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cabal run cabal-testsuite:cabal-tests -- -v --keep-tmp-files cabal-testsuite/PackageTests/Ambiguity/setup-reexport.test.hs
