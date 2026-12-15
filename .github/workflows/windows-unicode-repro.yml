@@ -17,8 +17,6 @@ jobs:
             ref: 9af47b14a9ed0ce2324900e8cc489f4de974258a
           - revision: patch
             ref: ca7f61d03e8349298f9dc74e5bec898d82ee2dbd
-    env:
-      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,6 +27,9 @@ jobs:
           ghc-version: 9.8.4
           cabal-version: 3.18.1.0
           ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
+      - name: Set Windows temporary directory
+        shell: pwsh
+        run: '"TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV'
       - name: Build Cabal and the test runner
         id: build
         shell: pwsh
