@@ -1,75 +1,84 @@
-name: Windows Unicode directory repro
+name: Windows ExternalCommand diagnostic
 
 on:
   push:
     branches: [ci/12752-windows-unicode-test-dirs]
 
 jobs:
-  ghc-pkg-paths:
+  external-command:
+    name: ExternalCommand on ${{ matrix.revision }}
     runs-on: windows-latest
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        ghc: ["9.8.4", "9.14.1"]
+        include:
+          - revision: base
+            ref: 9af47b14a9ed0ce2324900e8cc489f4de974258a
+          - revision: patch
+            ref: ca7f61d03e8349298f9dc74e5bec898d82ee2dbd
+    env:
+      TMP: ${{ runner.temp }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: haskell-actions/setup@v2
+      - uses: actions/checkout@v7
         with:
-          ghc-version: ${{ matrix.ghc }}
+          ref: ${{ matrix.ref }}
+      - uses: haskell-actions/setup@v2
+        id: haskell
+        with:
+          ghc-version: 9.8.4
           cabal-version: 3.18.1.0
           ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
-      - name: Exercise ghc-pkg directly with a Unicode path
+      - name: Build Cabal and the test runner
+        id: build
         shell: pwsh
-        run: |
-          $ghcPkg = (Get-Command ghc-pkg.exe).Source
-          Write-Host "ghc-pkg executable is $ghcPkg"
-          & $ghcPkg --version
-          $PSNativeCommandUseErrorActionPreference = $false
-          $suffixes = @{
-            ascii = "ascii"
-            accented = [string][char]0x00e9
-          }
-          $failed = $false
-          foreach ($label in @("ascii", "accented")) {
-            $root = Join-Path $env:RUNNER_TEMP ("cabal-testsuite-" + $suffixes[$label])
-            New-Item -ItemType Directory -Path $root | Out-Null
-            foreach ($mode in @("direct", "relative")) {
-              $db = "packagedb-$mode"
-              $expected = Join-Path $root $db
-              Write-Host "Testing $label with $mode path $expected"
-              Push-Location -LiteralPath $root
-              try {
-                $argument = if ($mode -eq "direct") { $expected } else { $db }
-                & $ghcPkg init $argument
-                $result = $LASTEXITCODE
-              } finally {
-                Pop-Location
-              }
-              $exists = Test-Path -LiteralPath $expected -PathType Container
-              Write-Host "Result: exit=$result, directory exists=$exists"
-              if ($result -ne 0 -or !$exists) { $failed = $true }
-            }
-          }
-          if ($failed) { exit 1 }
-
-  ambiguity:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        ghc: ["9.8.4", "9.14.1"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: haskell-actions/setup@v2
-        with:
-          ghc-version: ${{ matrix.ghc }}
-          cabal-version: 3.18.1.0
-          ghcup-release-channel: https://raw.githubusercontent.com/haskell/ghcup-metadata/master/ghcup-prereleases-0.0.9.yaml
-      - name: Run the Ambiguity package registration tests
-        shell: pwsh
-        env:
-          TMP: ${{ runner.temp }}
         run: |
           cabal update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cabal run cabal-testsuite:cabal-tests -- -v --keep-tmp-files -p /Ambiguity/
+          $project = "--project-file=cabal.validate.project"
+          cabal build $project -j2 --disable-optimization cabal-install:exe:cabal cabal-testsuite:exe:cabal-tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cabal = cabal list-bin $project --disable-optimization cabal-install:exe:cabal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runner = cabal list-bin $project --disable-optimization cabal-testsuite:exe:cabal-tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CABAL_UNDER_TEST=$cabal" >> $env:GITHUB_ENV
+          "CABAL_TEST_RUNNER=$runner" >> $env:GITHUB_ENV
+          "CABAL_TEST_BUILDDIR=$([IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $runner) '..\..')))" >> $env:GITHUB_ENV
+          "CABAL_TEST_GHC=${{ steps.haskell.outputs.ghc-exe }}" >> $env:GITHUB_ENV
+      - name: Run ExternalCommand
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        working-directory: cabal-testsuite
+        run: |
+          Write-Host "Starting PackageTests/ExternalCommand/cabal.test.hs"
+          & $env:CABAL_TEST_RUNNER -j 1 -v "--with-cabal=$env:CABAL_UNDER_TEST" "--builddir=$env:CABAL_TEST_BUILDDIR" "--with-ghc=$env:CABAL_TEST_GHC" -p '$2 == "ExternalCommand"'
+          exit $LASTEXITCODE
+      - name: Run ExternalCommandEnv
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        working-directory: cabal-testsuite
+        run: |
+          Write-Host "Starting PackageTests/ExternalCommandEnv/cabal.test.hs"
+          & $env:CABAL_TEST_RUNNER -j 1 -v "--with-cabal=$env:CABAL_UNDER_TEST" "--builddir=$env:CABAL_TEST_BUILDDIR" "--with-ghc=$env:CABAL_TEST_GHC" -p '$2 == "ExternalCommandEnv"'
+          exit $LASTEXITCODE
+      - name: Run ExternalCommandExitCode
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        working-directory: cabal-testsuite
+        run: |
+          Write-Host "Starting PackageTests/ExternalCommandExitCode/cabal.test.hs"
+          & $env:CABAL_TEST_RUNNER -j 1 -v "--with-cabal=$env:CABAL_UNDER_TEST" "--builddir=$env:CABAL_TEST_BUILDDIR" "--with-ghc=$env:CABAL_TEST_GHC" -p '$2 == "ExternalCommandExitCode"'
+          exit $LASTEXITCODE
+      - name: Run ExternalCommandHelp
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        working-directory: cabal-testsuite
+        run: |
+          Write-Host "Starting PackageTests/ExternalCommandHelp/cabal.test.hs"
+          & $env:CABAL_TEST_RUNNER -j 1 -v "--with-cabal=$env:CABAL_UNDER_TEST" "--builddir=$env:CABAL_TEST_BUILDDIR" "--with-ghc=$env:CABAL_TEST_GHC" -p '$2 == "ExternalCommandHelp"'
+          exit $LASTEXITCODE
